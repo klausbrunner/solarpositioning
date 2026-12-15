@@ -223,6 +223,26 @@ class SolarEventsTest {
   }
 
   @Test
+  void sharesEndpointPositionsOnlyWithinOneDateQuery() {
+    var date = LocalDate.of(2024, 3, 20);
+    var end = new JulianDate(date.plusDays(1).atStartOfDay(ZoneOffset.UTC), DELTA_T);
+    var samples = new ArrayList<Double>();
+    var events =
+        SolarEvents.of(
+            (time, lat, lon) -> {
+              if (time.equals(end)) samples.add(lat);
+              double hourAngle = 360 * (time.julianDate() - end.julianDate()) + 180;
+              return new SolarEvents.Position(-30, hourAngle);
+            },
+            2024,
+            2024);
+
+    events.forDateMultiple(date, ZoneOffset.UTC, 48, 0, DELTA_T, Horizon.values());
+    events.forDate(date, ZoneOffset.UTC, 52, 0, DELTA_T);
+    assertThat(samples).containsExactly(48.0, 52.0);
+  }
+
+  @Test
   void extremeHorizonsHaveNoCrossings() {
     var days =
         EVENTS.forDateMultiple(LocalDate.of(2024, 3, 20), ZoneOffset.UTC, 0, 0, DELTA_T, -90, 90);
@@ -428,6 +448,26 @@ class SolarEventsTest {
       assertThat(day.rises()).hasSize(1);
       assertThat(day.sets()).isEmpty();
     }
+  }
+
+  @Test
+  void risingAwayFromAnExcludedStartNeedsOnlyTheEndpoints() {
+    var start = Instant.parse("2024-03-20T12:00:00Z");
+    var end = start.plusSeconds(3600);
+    double startDay = new JulianDate(start).julianDate();
+    var samples = new ArrayList<JulianDate>();
+    var events =
+        SolarEvents.of(
+            (time, lat, lon) -> {
+              samples.add(time);
+              double angle = 360 * (time.julianDate() - startDay);
+              return new SolarEvents.Position(angle, angle);
+            },
+            2024,
+            2024);
+
+    assertThat(events.nextRise(start, end, 0, 0, 0, 0.0)).isEmpty();
+    assertThat(samples).containsExactlyInAnyOrder(new JulianDate(start), new JulianDate(end));
   }
 
   @Test

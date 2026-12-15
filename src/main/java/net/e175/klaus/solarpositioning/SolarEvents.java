@@ -6,6 +6,7 @@ import static net.e175.klaus.solarpositioning.MathUtil.*;
 
 import java.time.*;
 import java.util.*;
+import java.util.function.DoubleFunction;
 import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
 
@@ -40,6 +41,7 @@ public final class SolarEvents {
   private static final double HOUR_ANGLE_ROUNDOFF = 1e-9;
   private static final double HORIZON_STATE_TOLERANCE = 1e-8;
   private static final int MAX_SEARCH_EVALUATIONS = 65_536;
+  private static final int MAX_CACHED_POSITIONS = 64;
 
   private static final SolarEvents SPA_INSTANCE = new SolarEvents(SPA::eventPosition, -2000, 6000);
   private static final SolarEvents GRENA3_INSTANCE =
@@ -289,20 +291,20 @@ public final class SolarEvents {
     checkLatLonRange(latitude, longitude);
     for (double elevation : elevationAngles) checkElevationAngle(elevation);
     ZonedDateTime start = date.atStartOfDay(zone), end = date.plusDays(1).atStartOfDay(zone);
-    checkInterval(range, start.toInstant(), end.toInstant(), deltaT);
-    var transits =
-        collect(start, end, deltaT, t -> nextTransit(t, end.toInstant(), longitude, deltaT));
-    double initialAltitude =
-        sin(
-            toRadians(
-                position(toJulianDate(start.toInstant()), latitude, longitude, deltaT)
-                    .elevation()));
+    Instant endTime = end.toInstant();
+    checkInterval(range, start.toInstant(), endTime, deltaT);
+    // Hour angle is independent of latitude, so transit can use the same positions.
+    var positions = cachedPositions(latitude, longitude, deltaT);
+    var transits = collect(start, end, deltaT, t -> findTransit(t, endTime, positions));
+    double initialAltitude = sinElevation(positions.apply(toJulianDate(start.toInstant())));
     Map<Double, Day> result = new HashMap<>();
     for (double elevation : elevationAngles) {
       result.computeIfAbsent(
           elevation,
           h -> {
-            double initial = initialAltitude - sin(toRadians(h));
+            double horizon = sin(toRadians(h));
+            double initial = initialAltitude - horizon;
+            DoubleUnaryOperator difference = jd -> sinElevation(positions.apply(jd)) - horizon;
             HorizonState state =
                 abs(initial) <= HORIZON_STATE_TOLERANCE
                     ? HorizonState.ON_HORIZON
@@ -315,16 +317,31 @@ public final class SolarEvents {
                     start,
                     end,
                     deltaT,
-                    t -> nextRise(t, end.toInstant(), latitude, longitude, deltaT, h)),
+                    t -> findElevationCrossing(t, endTime, latitude, 1.0, difference)),
                 transits,
                 collect(
                     start,
                     end,
                     deltaT,
-                    t -> nextSet(t, end.toInstant(), latitude, longitude, deltaT, h)));
+                    t -> findElevationCrossing(t, endTime, latitude, -1.0, difference)));
           });
     }
     return Map.copyOf(result);
+  }
+
+  // Keep the first samples (including the shared endpoints) for this date query only.
+  private DoubleFunction<Position> cachedPositions(
+      double latitude, double longitude, double deltaT) {
+    Map<JulianDate, Position> samples = new HashMap<>();
+    return jd -> {
+      var time = new JulianDate(jd, deltaT);
+      var position = samples.get(time);
+      if (position == null) {
+        position = provider.position(time, latitude, longitude);
+        if (samples.size() < MAX_CACHED_POSITIONS) samples.put(time, position);
+      }
+      return position;
+    };
   }
 
   private List<ZonedDateTime> collect(
@@ -451,12 +468,18 @@ public final class SolarEvents {
       Instant start, Instant end, double longitude, double deltaT) {
     checkLatLonRange(0.0, longitude);
     checkInterval(range, start, end, deltaT);
+    return findTransit(
+        start, end, jd -> provider.position(new JulianDate(jd, deltaT), 0.0, longitude));
+  }
+
+  private static Optional<Instant> findTransit(
+      Instant start, Instant end, DoubleFunction<Position> positions) {
     return search(
         start,
         end,
         0.1,
         HOUR_ANGLE_ROUNDOFF,
-        jd -> sin(toRadians(position(jd, 0.0, longitude, deltaT).hourAngle())));
+        jd -> sin(toRadians(positions.apply(jd).hourAngle())));
   }
 
   private Optional<Instant> nextCrossing(
@@ -476,7 +499,9 @@ public final class SolarEvents {
         end,
         latitude,
         direction,
-        jd -> sin(toRadians(position(jd, latitude, longitude, deltaT).elevation())) - horizon);
+        jd ->
+            sinElevation(provider.position(new JulianDate(jd, deltaT), latitude, longitude))
+                - horizon);
   }
 
   // Searches a validated interval using a signed difference in sine of elevation.
@@ -509,8 +534,8 @@ public final class SolarEvents {
     return sin(toRadians(90.0 - geometricZenith)) - sineThreshold;
   }
 
-  private Position position(double jd, double latitude, double longitude, double deltaT) {
-    return provider.position(new JulianDate(jd, deltaT), latitude, longitude);
+  private static double sinElevation(Position position) {
+    return sin(toRadians(position.elevation()));
   }
 
   private static Optional<Instant> search(
@@ -603,8 +628,9 @@ public final class SolarEvents {
               && min(abs(a), abs(b)) > curvatureWidthSquared / 8.0 + roundoff)) {
         return Double.NaN;
       }
-      if (a < 0.0 && b >= 0.0 && change > slopeMargin) {
-        return refine(start, end, a, b);
+      if (change > slopeMargin) {
+        // A strictly increasing interval can cross zero only if its endpoints bracket it.
+        return a < 0.0 && b >= 0.0 ? refine(start, end, a, b) : Double.NaN;
       }
       double duration = end - start;
       if (duration <= TIME_TOLERANCE) {
