@@ -291,42 +291,40 @@ public final class SolarEvents {
     checkLatLonRange(latitude, longitude);
     for (double elevation : elevationAngles) checkElevationAngle(elevation);
     ZonedDateTime start = date.atStartOfDay(zone), end = date.plusDays(1).atStartOfDay(zone);
-    Instant endTime = end.toInstant();
-    checkInterval(range, start.toInstant(), endTime, deltaT);
+    Instant startTime = start.toInstant(), endTime = end.toInstant();
+    checkInterval(range, startTime, endTime, deltaT);
     // Hour angle is independent of latitude, so transit can use the same positions.
     var positions = cachedPositions(latitude, longitude, deltaT);
     var transits = collect(start, end, deltaT, t -> findTransit(t, endTime, positions));
-    double initialAltitude = sinElevation(positions.apply(toJulianDate(start.toInstant())));
+    double initialSinElevation = sinElevation(positions.apply(toJulianDate(startTime)));
+
     Map<Double, Day> result = new HashMap<>();
     for (double elevation : elevationAngles) {
-      result.computeIfAbsent(
-          elevation,
-          h -> {
-            double horizon = sin(toRadians(h));
-            double initial = initialAltitude - horizon;
-            DoubleUnaryOperator difference = jd -> sinElevation(positions.apply(jd)) - horizon;
-            HorizonState state =
-                abs(initial) <= HORIZON_STATE_TOLERANCE
-                    ? HorizonState.ON_HORIZON
-                    : initial > 0 ? HorizonState.ABOVE : HorizonState.BELOW;
-            return new Day(
-                start,
-                end,
-                state,
-                collect(
-                    start,
-                    end,
-                    deltaT,
-                    t -> findElevationCrossing(t, endTime, latitude, 1.0, difference)),
-                transits,
-                collect(
-                    start,
-                    end,
-                    deltaT,
-                    t -> findElevationCrossing(t, endTime, latitude, -1.0, difference)));
-          });
+      if (result.containsKey(elevation)) continue;
+
+      double sinHorizon = sin(toRadians(elevation));
+      var state = horizonState(initialSinElevation - sinHorizon);
+      DoubleUnaryOperator sineDifference = jd -> sinElevation(positions.apply(jd)) - sinHorizon;
+      var rises =
+          collect(
+              start,
+              end,
+              deltaT,
+              t -> findElevationCrossing(t, endTime, latitude, 1.0, sineDifference));
+      var sets =
+          collect(
+              start,
+              end,
+              deltaT,
+              t -> findElevationCrossing(t, endTime, latitude, -1.0, sineDifference));
+      result.put(elevation, new Day(start, end, state, rises, transits, sets));
     }
     return Map.copyOf(result);
+  }
+
+  private static HorizonState horizonState(double sineDifference) {
+    if (abs(sineDifference) <= HORIZON_STATE_TOLERANCE) return HorizonState.ON_HORIZON;
+    return sineDifference > 0 ? HorizonState.ABOVE : HorizonState.BELOW;
   }
 
   // Keep the first samples (including the shared endpoints) for this date query only.
@@ -493,7 +491,7 @@ public final class SolarEvents {
     checkLatLonRange(latitude, longitude);
     checkElevationAngle(elevationAngle);
     checkInterval(range, start, end, deltaT);
-    double horizon = sin(toRadians(elevationAngle));
+    double sinHorizon = sin(toRadians(elevationAngle));
     return findElevationCrossing(
         start,
         end,
@@ -501,7 +499,7 @@ public final class SolarEvents {
         direction,
         jd ->
             sinElevation(provider.position(new JulianDate(jd, deltaT), latitude, longitude))
-                - horizon);
+                - sinHorizon);
   }
 
   // Searches a validated interval using a signed difference in sine of elevation.
