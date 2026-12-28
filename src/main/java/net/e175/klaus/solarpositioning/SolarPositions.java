@@ -25,13 +25,13 @@ import java.util.function.DoubleUnaryOperator;
  */
 public final class SolarPositions {
   private enum Algorithm {
-    SPA(-2000, 6000),
-    GRENA3(2010, 2110);
+    SPA(TimeRange.SPA),
+    GRENA3(TimeRange.GRENA3);
 
     private final TimeRange range;
 
-    Algorithm(int firstYear, int lastYear) {
-      range = new TimeRange(firstYear, lastYear);
+    Algorithm(TimeRange range) {
+      this.range = range;
     }
   }
 
@@ -239,7 +239,7 @@ public final class SolarPositions {
       double longitude,
       double deltaT,
       ElevationTarget target) {
-    return elevationCrossing(start, end, latitude, longitude, deltaT, target, true);
+    return elevationCrossing(start, end, latitude, longitude, deltaT, target, SolarEvents.RISING);
   }
 
   /**
@@ -268,7 +268,7 @@ public final class SolarPositions {
       double longitude,
       double deltaT,
       ElevationTarget target) {
-    return elevationCrossing(start, end, latitude, longitude, deltaT, target, false);
+    return elevationCrossing(start, end, latitude, longitude, deltaT, target, SolarEvents.SETTING);
   }
 
   private Optional<Instant> elevationCrossing(
@@ -278,7 +278,7 @@ public final class SolarPositions {
       double longitude,
       double deltaT,
       ElevationTarget target,
-      boolean rising) {
+      double direction) {
     Objects.requireNonNull(target, "target");
     MathUtil.checkLatLonRange(latitude, longitude);
     if (algorithm == Algorithm.GRENA3 && target.height() != 0.0) {
@@ -296,7 +296,7 @@ public final class SolarPositions {
         start,
         end,
         latitude,
-        rising ? 1.0 : -1.0,
+        direction,
         day -> {
           var time = new JulianDate(day, deltaT);
           // Inversion can round an exact apparent match away from the geometric threshold.
@@ -350,6 +350,7 @@ public final class SolarPositions {
     double low = cutoff, high = 90.0;
     // Invert only the continuous active branch, once per search. The event search then works
     // with geometric elevation, preserving its continuity and curvature assumptions.
+    // 48 bisections narrow the initial span of <91 degrees to about 3e-13 degrees.
     for (int i = 0; i < 48; i++) {
       double middle = low + (high - low) / 2.0;
       if (apparent.applyAsDouble(middle) < target.angle()) {

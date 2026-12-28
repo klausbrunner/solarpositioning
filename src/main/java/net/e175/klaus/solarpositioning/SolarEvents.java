@@ -34,18 +34,30 @@ import java.util.function.Function;
  * 2110. Both UT and TT must stay within the selected provider's range.
  */
 public final class SolarEvents {
+  // Orient both searches so the signed difference crosses zero from below.
+  static final double RISING = 1.0;
+  static final double SETTING = -1.0;
+
   private static final double HOURS_PER_SECOND = 1.0 / 3600.0;
   private static final long TIME_TOLERANCE_MILLIS = 100;
-  private static final double TIME_TOLERANCE = TIME_TOLERANCE_MILLIS * HOURS_PER_SECOND / 1000.0;
+  private static final double TIME_TOLERANCE_HOURS =
+      TIME_TOLERANCE_MILLIS * HOURS_PER_SECOND / 1000.0;
+
+  // Roundoff margins in sine space. Hour angle needs more room because the sidereal
+  // rotation accumulates many turns over the supported years.
   private static final double POSITION_ROUNDOFF = 1e-12;
   private static final double HOUR_ANGLE_ROUNDOFF = 1e-9;
+  // A wider margin for classifying the start of a date only, not for locating crossings.
   private static final double HORIZON_STATE_TOLERANCE = 1e-8;
+
   private static final int MAX_SEARCH_EVALUATIONS = 65_536;
+  // Fits a typical single-horizon day and bounds memory even for many horizons.
   private static final int MAX_CACHED_POSITIONS = 64;
 
-  private static final SolarEvents SPA_INSTANCE = new SolarEvents(SPA::eventPosition, -2000, 6000);
+  private static final SolarEvents SPA_INSTANCE =
+      new SolarEvents(SPA::eventPosition, TimeRange.SPA);
   private static final SolarEvents GRENA3_INSTANCE =
-      new SolarEvents(Grena3::eventPosition, 2010, 2110);
+      new SolarEvents(Grena3::eventPosition, TimeRange.GRENA3);
 
   private final PositionProvider provider;
   private final TimeRange range;
@@ -69,15 +81,13 @@ public final class SolarEvents {
    * @return a calculator using the supplied provider
    */
   public static SolarEvents of(PositionProvider provider, int firstYear, int lastYear) {
-    return new SolarEvents(provider, firstYear, lastYear);
+    Objects.requireNonNull(provider);
+    return new SolarEvents(provider, TimeRange.ofYears(firstYear, lastYear));
   }
 
-  private SolarEvents(PositionProvider provider, int firstYear, int lastYear) {
-    this.provider = Objects.requireNonNull(provider);
-    if (firstYear < -2000 || lastYear > 6000 || lastYear < firstYear) {
-      throw new IllegalArgumentException("invalid provider year range");
-    }
-    range = new TimeRange(firstYear, lastYear);
+  private SolarEvents(PositionProvider provider, TimeRange range) {
+    this.provider = provider;
+    this.range = range;
   }
 
   /**
@@ -310,13 +320,13 @@ public final class SolarEvents {
               start,
               end,
               deltaT,
-              t -> findElevationCrossing(t, endTime, latitude, 1.0, sineDifference));
+              t -> findElevationCrossing(t, endTime, latitude, RISING, sineDifference));
       var sets =
           collect(
               start,
               end,
               deltaT,
-              t -> findElevationCrossing(t, endTime, latitude, -1.0, sineDifference));
+              t -> findElevationCrossing(t, endTime, latitude, SETTING, sineDifference));
       result.put(elevation, new Day(start, end, state, rises, transits, sets));
     }
     return Map.copyOf(result);
@@ -356,7 +366,9 @@ public final class SolarEvents {
     while (true) {
       var event = next.apply(cursor);
       if (event.isEmpty()) break;
-      cursor = event.orElseThrow();
+      Instant time = event.orElseThrow();
+      assert time.isAfter(cursor);
+      cursor = time;
       // A timestamp that rounds to the boundary belongs to the following date.
       double day = toJulianDate(cursor);
       if (day >= endDay) break;
@@ -428,7 +440,7 @@ public final class SolarEvents {
       double longitude,
       double deltaT,
       double elevationAngle) {
-    return nextCrossing(start, end, latitude, longitude, deltaT, elevationAngle, 1.0);
+    return nextCrossing(start, end, latitude, longitude, deltaT, elevationAngle, RISING);
   }
 
   /**
@@ -449,7 +461,7 @@ public final class SolarEvents {
       double longitude,
       double deltaT,
       double elevationAngle) {
-    return nextCrossing(start, end, latitude, longitude, deltaT, elevationAngle, -1.0);
+    return nextCrossing(start, end, latitude, longitude, deltaT, elevationAngle, SETTING);
   }
 
   /**
@@ -550,18 +562,20 @@ public final class SolarEvents {
     double b = search.value(hours);
     double crossing = search.find(0.0, hours, search.value(0.0), b);
     if (Double.isNaN(crossing) && b == 0.0) {
-      double before = max(0.0, hours - TIME_TOLERANCE);
+      double before = max(0.0, hours - TIME_TOLERANCE_HOURS);
       // The endpoint slope can differ from the chord slope by at most M*w/2.
       // Use the actual Julian dates to account for timestamp rounding.
-      double width = search.sampleWidth(before, hours);
-      if (-search.value(before) > curvature * width * width / 2.0 + 2.0 * ulp(1.0)) {
-        return Optional.of(end);
+      double widthHours = search.sampleWidthHours(before, hours);
+      if (-search.value(before) > curvature * widthHours * widthHours / 2.0 + 2.0 * ulp(1.0)) {
+        crossing = hours;
       }
     }
     if (Double.isNaN(crossing)) {
       return Optional.empty();
     }
-    return Optional.of(at(start, end, crossing, hours));
+    Instant event = at(start, end, crossing, hours);
+    assert event.isAfter(start) && !event.isAfter(end);
+    return Optional.of(event);
   }
 
   static void checkInterval(TimeRange range, Instant start, Instant end, double deltaT) {
@@ -583,6 +597,7 @@ public final class SolarEvents {
     return time.isAfter(end) ? end : time;
   }
 
+  // Search times are offsets in hours from the start of the interval.
   private static final class CrossingSearch {
     private final DoubleUnaryOperator julianDay;
     private final DoubleUnaryOperator position;
@@ -601,7 +616,7 @@ public final class SolarEvents {
       this.roundoff = roundoff;
     }
 
-    double sampleWidth(double start, double end) {
+    double sampleWidthHours(double start, double end) {
       return (julianDay.applyAsDouble(end) - julianDay.applyAsDouble(start)) * 24.0;
     }
 
@@ -617,8 +632,8 @@ public final class SolarEvents {
       // Standard interpolation bounds: slope error M*w/2, chord error M*w*w/8.
       // https://dlmf.nist.gov/3.3.E5. Use the actual Julian-date sample spacing,
       // so the margin accounts for position roundoff alone.
-      double width = sampleWidth(start, end);
-      double curvatureWidthSquared = curvature * width * width;
+      double widthHours = sampleWidthHours(start, end);
+      double curvatureWidthSquared = curvature * widthHours * widthHours;
       double slopeMargin = curvatureWidthSquared / 2.0 + 2.0 * roundoff;
       double change = b - a;
       if (change <= -slopeMargin
@@ -630,33 +645,37 @@ public final class SolarEvents {
         // A strictly increasing interval can cross zero only if its endpoints bracket it.
         return a < 0.0 && b >= 0.0 ? refine(start, end, a, b) : Double.NaN;
       }
-      double duration = end - start;
-      if (duration <= TIME_TOLERANCE) {
+      double durationHours = end - start;
+      if (durationHours <= TIME_TOLERANCE_HOURS) {
         return a < 0.0 && b > 0.0 ? end : Double.NaN;
       }
-      double middle = start + duration / 2.0;
+      double middle = start + durationHours / 2.0;
       double m = value(middle);
       // Keep a shallow crossing inside a bracket instead of splitting at zero.
-      // Stay strictly inside the interval so both recursive searches progress.
+      // Each child spans at most w/2 + min(100 ms, w/4). Even an 8001-year interval
+      // reaches 100 ms in fewer than 50 splits along any path.
       if (m == 0.0 && (a != 0.0 || b != 0.0)) {
-        middle += min(TIME_TOLERANCE, duration / 4.0);
+        middle += min(TIME_TOLERANCE_HOURS, durationHours / 4.0);
         m = value(middle);
       }
+      assert start < middle && middle < end;
       double left = find(start, middle, a, m);
       return Double.isNaN(left) ? find(middle, end, m, b) : left;
     }
 
     double refine(double start, double end, double a, double b) {
+      assert start < end;
+      assert a < 0.0 && b >= 0.0;
       // ITP (Oliveira & Takahashi): https://doi.org/10.1145/3423597.
       // Use k1 = 0.2 / initial width, k2 = 2, n0 = 1. The projection allows
       // at most one extra iteration over bisection while favouring interpolation.
       double scale = 0.2 / (end - start);
       // Maximum remaining width after a step; halve the allowance each time.
-      double maxWidth = TIME_TOLERANCE;
+      double maxWidth = TIME_TOLERANCE_HOURS;
       while (maxWidth < end - start) {
         maxWidth *= 2.0;
       }
-      while (end - start > TIME_TOLERANCE) {
+      while (end - start > TIME_TOLERANCE_HOURS) {
         double width = end - start;
         double middle = start + width / 2.0;
         // Equal values can occur on a rounded zero; use the midpoint then.
@@ -674,6 +693,7 @@ public final class SolarEvents {
           start = trial;
           a = value;
         }
+        assert a <= 0.0 && b >= 0.0;
         maxWidth /= 2.0;
       }
       // Keep the later endpoint, so the next search cannot rediscover this crossing.

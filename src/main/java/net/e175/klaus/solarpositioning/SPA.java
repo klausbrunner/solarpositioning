@@ -108,7 +108,7 @@ final class SPA {
    *
    * @param latitude Observer's latitude, in degrees (negative south of equator).
    * @param longitude Observer's longitude, in degrees (negative west of Greenwich).
-   * @param elevation Observer's elevation, in meters.
+   * @param height Observer's height above sea level, in metres.
    * @param pressure Annual average local pressure, in millibars (or hectopascals). Used for
    *     refraction correction of zenith angle. If unsure, 1000 is a reasonable default.
    * @param temperature Annual average local temperature, in degrees Celsius. Used for refraction
@@ -122,13 +122,13 @@ final class SPA {
   static SolarPosition calculateSolarPositionWithTimeDependentParts(
       final double latitude,
       final double longitude,
-      final double elevation,
+      final double height,
       final double pressure,
       final double temperature,
       final SpaTimeDependent timeDependent) {
     checkLatLonRange(latitude, longitude);
 
-    var position = topocentric(latitude, longitude, elevation, timeDependent);
+    var position = topocentric(latitude, longitude, height, timeDependent);
     return new SolarPosition(
         position.azimuth(), zenithAngle(position.elevation(), pressure, temperature));
   }
