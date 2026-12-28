@@ -154,9 +154,13 @@ final class SPA {
     final double sinPhi = sin(phi);
     final double cosPhi = cos(phi);
     final double delta = toRadians(parts.deltaDegrees);
-    final double u = atan(0.99664719 * tan(phi));
-    final double x = cos(u) + (height * cosPhi) / 6378140;
-    final double y = 0.99664719 * sin(u) + (height * sinPhi) / 6378140;
+
+    // tan(u) = f tan(φ), so normalize (cos φ, f sin φ) to get (cos u, sin u).
+    final double f = 0.99664719;
+    final double reduced = f * sinPhi;
+    final double norm = sqrt(cosPhi * cosPhi + reduced * reduced);
+    final double x = cosPhi / norm + (height * cosPhi) / 6378140;
+    final double y = f * (reduced / norm) + (height * sinPhi) / 6378140;
     final double sinXi = sin(xi);
 
     final double x1 = cos(delta) - x * sinXi * cos(h);

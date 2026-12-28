@@ -110,19 +110,15 @@ final class Grena3 {
       alpha += 2 * PI;
     }
 
-    final double delta = asin(sLambda * sEpsilon);
-
-    final double sDelta = sin(delta);
+    final double sDelta = sLambda * sEpsilon;
     final double cDelta = sqrt(1 - sDelta * sDelta);
     return new TimeDependent(1.7528311 + 6.300388099 * t, alpha, sDelta, cDelta);
   }
 
   private static Position position(TimeDependent parts, double latitude, double longitude) {
-    double H = parts.siderealTime() + toRadians(longitude) - parts.alpha();
-    H = ((H + PI) % (2 * PI)) - PI;
-    if (H < -PI) {
-      H += 2 * PI;
-    }
+    // Wrap H to [-π, π) by subtracting whole turns with a single rounding.
+    final double angle = parts.siderealTime() + toRadians(longitude) - parts.alpha() + PI;
+    final double H = MathUtil.multiplyAdd(-floor(angle / (2 * PI)), 2 * PI, angle) - PI;
 
     // end of "short procedure"
     final double sPhi = sin(toRadians(latitude));
