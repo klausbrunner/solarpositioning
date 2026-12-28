@@ -254,9 +254,9 @@ final class SPA {
     for (int i = 0; i < TERMS_PE.length; i++) {
       final double xjYtermSum = toRadians(calculateXjYtermSum(i, x));
       final double[] termsPeI = TERMS_PE[i];
-      deltaPsi = Math.fma(Math.fma(termsPeI[1], jce, termsPeI[0]), sin(xjYtermSum), deltaPsi);
+      deltaPsi = multiplyAdd(multiplyAdd(termsPeI[1], jce, termsPeI[0]), sin(xjYtermSum), deltaPsi);
       deltaEpsilon =
-          Math.fma(Math.fma(termsPeI[3], jce, termsPeI[2]), cos(xjYtermSum), deltaEpsilon);
+          multiplyAdd(multiplyAdd(termsPeI[3], jce, termsPeI[2]), cos(xjYtermSum), deltaEpsilon);
     }
 
     return new DeltaPsiEpsilon(deltaPsi / 36_000_000, deltaEpsilon / 36_000_000);
@@ -265,7 +265,7 @@ final class SPA {
   private static double calculateXjYtermSum(final int i, final double[] x) {
     double sum = 0;
     for (int j = 0; j < x.length; j++) {
-      sum = Math.fma(x[j], TERMS_Y[i][j], sum);
+      sum = multiplyAdd(x[j], TERMS_Y[i][j], sum);
     }
     return sum;
   }
@@ -284,7 +284,7 @@ final class SPA {
     for (int i = 0; i < termCoeffs.length; i++) {
       double sum = 0;
       for (double[] coeffs : termCoeffs[i]) {
-        sum = Math.fma(coeffs[0], cos(coeffs[1] + coeffs[2] * jme), sum);
+        sum = multiplyAdd(coeffs[0], cos(coeffs[1] + coeffs[2] * jme), sum);
       }
       perPowerSums[i] = sum;
     }

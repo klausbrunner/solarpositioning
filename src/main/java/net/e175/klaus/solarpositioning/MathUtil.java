@@ -3,11 +3,17 @@ package net.e175.klaus.solarpositioning;
 final class MathUtil {
   private MathUtil() {}
 
+  static double multiplyAdd(double a, double b, double c) {
+    // When porting to a platform where Math.fma is unavailable or slow, use this instead:
+    // return a * b + c;
+    return Math.fma(a, b, c);
+  }
+
   static double polynomial(double x, double... coeffs) {
     int n = coeffs.length - 1;
     double sum = coeffs[n];
     for (int i = n - 1; i >= 0; i--) {
-      sum = Math.fma(x, sum, coeffs[i]);
+      sum = multiplyAdd(x, sum, coeffs[i]);
     }
     return sum;
   }
