@@ -74,8 +74,7 @@ final class SPA {
     final double beta = toRadians(betaDegrees);
 
     // calculate nutation
-    final double[] xTerms = calculateNutationTerms(jce);
-    final DeltaPsiEpsilon deltaPsiEpsilon = calculateDeltaPsiEpsilon(jce, xTerms);
+    final DeltaPsiEpsilon deltaPsiEpsilon = calculateDeltaPsiEpsilon(jce);
 
     // calculate the true obliquity of the ecliptic
     final double epsilonDegrees =
@@ -251,35 +250,22 @@ final class SPA {
 
   private record DeltaPsiEpsilon(double deltaPsi, double deltaEpsilon) {}
 
-  private static DeltaPsiEpsilon calculateDeltaPsiEpsilon(final double jce, final double[] x) {
+  private static DeltaPsiEpsilon calculateDeltaPsiEpsilon(final double jce) {
     double deltaPsi = 0;
     double deltaEpsilon = 0;
 
     for (int i = 0; i < TERMS_PE.length; i++) {
-      final double xjYtermSum = toRadians(calculateXjYtermSum(i, x));
-      final double[] termsPeI = TERMS_PE[i];
-      deltaPsi = multiplyAdd(multiplyAdd(termsPeI[1], jce, termsPeI[0]), sin(xjYtermSum), deltaPsi);
-      deltaEpsilon =
-          multiplyAdd(multiplyAdd(termsPeI[3], jce, termsPeI[2]), cos(xjYtermSum), deltaEpsilon);
+      final double argument = toRadians(cubic(jce, NUTATION_ARGUMENTS[i]));
+      final double[] pe = TERMS_PE[i];
+      deltaPsi = multiplyAdd(multiplyAdd(pe[1], jce, pe[0]), sin(argument), deltaPsi);
+      deltaEpsilon = multiplyAdd(multiplyAdd(pe[3], jce, pe[2]), cos(argument), deltaEpsilon);
     }
 
     return new DeltaPsiEpsilon(deltaPsi / 36_000_000, deltaEpsilon / 36_000_000);
   }
 
-  private static double calculateXjYtermSum(final int i, final double[] x) {
-    double sum = 0;
-    for (int j = 0; j < x.length; j++) {
-      sum = multiplyAdd(x[j], TERMS_Y[i][j], sum);
-    }
-    return sum;
-  }
-
-  private static double[] calculateNutationTerms(final double jce) {
-    final double[] x = new double[NUTATION_COEFFS.length];
-    for (int i = 0; i < x.length; i++) {
-      x[i] = polynomial(jce, NUTATION_COEFFS[i]);
-    }
-    return x;
+  private static double cubic(double t, double[] a) {
+    return multiplyAdd(multiplyAdd(multiplyAdd(a[3], t, a[2]), t, a[1]), t, a[0]);
   }
 
   private static double calculateLBRPolynomial(final double jme, final double[][][] termCoeffs) {
@@ -516,79 +502,94 @@ final class SPA {
     {{4, 2.56, 6283.08}},
   };
 
-  private static final double[][] NUTATION_COEFFS = {
-    {297.85036, 445267.111480, -0.0019142, 1.0 / 189474},
-    {357.52772, 35999.050340, -0.0001603, -1.0 / 300000},
-    {134.96298, 477198.867398, 0.0086972, 1.0 / 56250},
-    {93.27191, 483202.017538, -0.0036825, 1.0 / 327270},
-    {125.04452, -1934.136261, 0.0020708, 1.0 / 450000},
-  };
+  private static double[][] nutationArguments() {
+    final double[][] nutationCoeffs = {
+      {297.85036, 445267.111480, -0.0019142, 1.0 / 189474},
+      {357.52772, 35999.050340, -0.0001603, -1.0 / 300000},
+      {134.96298, 477198.867398, 0.0086972, 1.0 / 56250},
+      {93.27191, 483202.017538, -0.0036825, 1.0 / 327270},
+      {125.04452, -1934.136261, 0.0020708, 1.0 / 450000},
+    };
 
-  private static final double[][] TERMS_Y = {
-    {0, 0, 0, 0, 1},
-    {-2, 0, 0, 2, 2},
-    {0, 0, 0, 2, 2},
-    {0, 0, 0, 0, 2},
-    {0, 1, 0, 0, 0},
-    {0, 0, 1, 0, 0},
-    {-2, 1, 0, 2, 2},
-    {0, 0, 0, 2, 1},
-    {0, 0, 1, 2, 2},
-    {-2, -1, 0, 2, 2},
-    {-2, 0, 1, 0, 0},
-    {-2, 0, 0, 2, 1},
-    {0, 0, -1, 2, 2},
-    {2, 0, 0, 0, 0},
-    {0, 0, 1, 0, 1},
-    {2, 0, -1, 2, 2},
-    {0, 0, -1, 0, 1},
-    {0, 0, 1, 2, 1},
-    {-2, 0, 2, 0, 0},
-    {0, 0, -2, 2, 1},
-    {2, 0, 0, 2, 2},
-    {0, 0, 2, 2, 2},
-    {0, 0, 2, 0, 0},
-    {-2, 0, 1, 2, 2},
-    {0, 0, 0, 2, 0},
-    {-2, 0, 0, 2, 0},
-    {0, 0, -1, 2, 1},
-    {0, 2, 0, 0, 0},
-    {2, 0, -1, 0, 1},
-    {-2, 2, 0, 2, 2},
-    {0, 1, 0, 0, 1},
-    {-2, 0, 1, 0, 1},
-    {0, -1, 0, 0, 1},
-    {0, 0, 2, -2, 0},
-    {2, 0, -1, 2, 1},
-    {2, 0, 1, 2, 2},
-    {0, 1, 0, 2, 2},
-    {-2, 1, 1, 0, 0},
-    {0, -1, 0, 2, 2},
-    {2, 0, 0, 2, 1},
-    {2, 0, 1, 0, 0},
-    {-2, 0, 2, 2, 2},
-    {-2, 0, 1, 2, 1},
-    {2, 0, -2, 0, 1},
-    {2, 0, 0, 0, 1},
-    {0, -1, 1, 0, 0},
-    {-2, -1, 0, 2, 1},
-    {-2, 0, 0, 0, 1},
-    {0, 0, 2, 2, 1},
-    {-2, 0, 2, 0, 1},
-    {-2, 1, 0, 2, 1},
-    {0, 0, 1, -2, 0},
-    {-1, 0, 1, 0, 0},
-    {-2, 1, 0, 0, 0},
-    {1, 0, 0, 0, 0},
-    {0, 0, 1, 2, 0},
-    {0, 0, -2, 2, 2},
-    {-1, -1, 1, 0, 0},
-    {0, 1, 1, 0, 0},
-    {0, -1, 1, 2, 2},
-    {2, -1, -1, 2, 2},
-    {0, 0, 3, 2, 2},
-    {2, -1, 0, 2, 2},
-  };
+    final double[][] termsY = {
+      {0, 0, 0, 0, 1},
+      {-2, 0, 0, 2, 2},
+      {0, 0, 0, 2, 2},
+      {0, 0, 0, 0, 2},
+      {0, 1, 0, 0, 0},
+      {0, 0, 1, 0, 0},
+      {-2, 1, 0, 2, 2},
+      {0, 0, 0, 2, 1},
+      {0, 0, 1, 2, 2},
+      {-2, -1, 0, 2, 2},
+      {-2, 0, 1, 0, 0},
+      {-2, 0, 0, 2, 1},
+      {0, 0, -1, 2, 2},
+      {2, 0, 0, 0, 0},
+      {0, 0, 1, 0, 1},
+      {2, 0, -1, 2, 2},
+      {0, 0, -1, 0, 1},
+      {0, 0, 1, 2, 1},
+      {-2, 0, 2, 0, 0},
+      {0, 0, -2, 2, 1},
+      {2, 0, 0, 2, 2},
+      {0, 0, 2, 2, 2},
+      {0, 0, 2, 0, 0},
+      {-2, 0, 1, 2, 2},
+      {0, 0, 0, 2, 0},
+      {-2, 0, 0, 2, 0},
+      {0, 0, -1, 2, 1},
+      {0, 2, 0, 0, 0},
+      {2, 0, -1, 0, 1},
+      {-2, 2, 0, 2, 2},
+      {0, 1, 0, 0, 1},
+      {-2, 0, 1, 0, 1},
+      {0, -1, 0, 0, 1},
+      {0, 0, 2, -2, 0},
+      {2, 0, -1, 2, 1},
+      {2, 0, 1, 2, 2},
+      {0, 1, 0, 2, 2},
+      {-2, 1, 1, 0, 0},
+      {0, -1, 0, 2, 2},
+      {2, 0, 0, 2, 1},
+      {2, 0, 1, 0, 0},
+      {-2, 0, 2, 2, 2},
+      {-2, 0, 1, 2, 1},
+      {2, 0, -2, 0, 1},
+      {2, 0, 0, 0, 1},
+      {0, -1, 1, 0, 0},
+      {-2, -1, 0, 2, 1},
+      {-2, 0, 0, 0, 1},
+      {0, 0, 2, 2, 1},
+      {-2, 0, 2, 0, 1},
+      {-2, 1, 0, 2, 1},
+      {0, 0, 1, -2, 0},
+      {-1, 0, 1, 0, 0},
+      {-2, 1, 0, 0, 0},
+      {1, 0, 0, 0, 0},
+      {0, 0, 1, 2, 0},
+      {0, 0, -2, 2, 2},
+      {-1, -1, 1, 0, 0},
+      {0, 1, 1, 0, 0},
+      {0, -1, 1, 2, 2},
+      {2, -1, -1, 2, 2},
+      {0, 0, 3, 2, 2},
+      {2, -1, 0, 2, 2},
+    };
+
+    // Each argument is a weighted sum of cubics in JCE, so combine their coefficients once.
+    double[][] args = new double[termsY.length][4];
+    for (int i = 0; i < args.length; i++) {
+      for (int j = 0; j < nutationCoeffs.length; j++) {
+        for (int k = 0; k < args[i].length; k++) {
+          args[i][k] = multiplyAdd(termsY[i][j], nutationCoeffs[j][k], args[i][k]);
+        }
+      }
+    }
+    return args;
+  }
+
+  private static final double[][] NUTATION_ARGUMENTS = nutationArguments();
 
   private static final double[][] TERMS_PE = {
     {-171996, -174.2, 92025, 8.9},
